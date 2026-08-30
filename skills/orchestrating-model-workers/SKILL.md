@@ -38,7 +38,16 @@ one, offer them the preset list as a choice instead of asking for URLs:
 # or fully manual, for any Anthropic-compatible endpoint:
 "${CLAUDE_PLUGIN_ROOT}/scripts/setup-worker.sh" create glm \
   --base-url https://api.z.ai/api/anthropic \
-  --sonnet glm-5.2 --opus glm-5.2 --haiku glm-4.7
+  --sonnet glm-5.3 --opus glm-5.3 --haiku glm-5.3-flash
+```
+
+Providers ship new models but expose no "latest" alias, so mappings go stale.
+To re-sync an existing worker to the provider's newest models (newest
+full-size model → sonnet/opus, newest fast-tier model → haiku):
+
+```bash
+"${CLAUDE_PLUGIN_ROOT}/scripts/setup-worker.sh" refresh-models glm --dry-run  # preview
+"${CLAUDE_PLUGIN_ROOT}/scripts/setup-worker.sh" refresh-models glm           # apply
 ```
 
 Then **the user adds their API key** — never accept a key as a command-line

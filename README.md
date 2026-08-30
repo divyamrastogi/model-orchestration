@@ -55,7 +55,7 @@ price tag.*
 | Piece | Purpose |
 |---|---|
 | `skills/orchestrating-model-workers/` | The knowledge: setup workflow, dispatch patterns, revision gate, and the non-obvious traps (env-var inheritance breaking auth, headless onboarding) |
-| `scripts/setup-worker.sh` | Generic worker manager: `create` / `set-key` / `finalize` / `list` / `remove` |
+| `scripts/setup-worker.sh` | Generic worker manager: `create` / `set-key` / `finalize` / `refresh-models` / `list` / `remove` |
 | `commands/setup-worker.md` | `/model-orchestration:setup-worker` — guided setup |
 | `commands/delegate.md` | `/model-orchestration:delegate` — explicit dispatch + audit loop |
 | `hooks/session-start.sh` | Makes delegation the default: injects rules + worker inventory each session |

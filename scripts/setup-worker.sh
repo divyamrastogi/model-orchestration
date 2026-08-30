@@ -10,6 +10,9 @@
 #   setup-worker.sh create <name> --base-url <url> [--sonnet <model>] [--opus <model>] [--haiku <model>]
 #   setup-worker.sh set-key <name>        # reads API key from stdin (never a CLI arg)
 #   setup-worker.sh finalize <name>       # seed onboarding + run smoke test
+#   setup-worker.sh refresh-models <name> [--dry-run]
+#                                         # query the provider's model list and
+#                                         # remap tiers to its newest models
 #   setup-worker.sh list
 #   setup-worker.sh remove <name>
 #
@@ -213,6 +216,89 @@ EOF
   fi
 }
 
+cmd_refresh_models() {
+  # Providers have no "latest" alias, so tier mappings go stale as new models
+  # ship. This queries the provider's /v1/models endpoint and remaps:
+  #   sonnet + opus -> newest full-size model
+  #   haiku         -> newest fast-tier model (flash/air/turbo/mini/lite),
+  #                    falling back to the full-size model if none exists
+  require_worker "${1:-}"
+  local name="$1" dir dry="0"
+  [ "${2:-}" = "--dry-run" ] && dry="1"
+  dir="$(worker_dir "$name")"
+  local base token body
+  base="$(json_get "$dir/settings.json" env.ANTHROPIC_BASE_URL)"
+  token="$(json_get "$dir/settings.json" env.ANTHROPIC_AUTH_TOKEN)"
+  [ "$token" != "$PLACEHOLDER" ] || die "API key not set yet — see 'create' output for how to add it"
+  base="${base%/}"
+  # headers go through a curl config on stdin so the key never hits argv
+  body="$(curl -sSf -m 30 -K - "$base/v1/models" <<EOF
+header = "x-api-key: $token"
+header = "Authorization: Bearer $token"
+header = "anthropic-version: 2023-06-01"
+EOF
+)" || die "could not list models from $base/v1/models — the provider may not expose a model list; set models manually in $dir/settings.json"
+
+  MODELS_JSON="$body" python3 - "$dir/settings.json" "$dry" <<'PY'
+import json, os, sys
+from datetime import datetime
+
+path, dry = sys.argv[1], sys.argv[2] == "1"
+cfg = json.load(open(path))
+env = cfg["env"]
+try:
+    models = json.loads(os.environ["MODELS_JSON"]).get("data", [])
+except json.JSONDecodeError:
+    sys.exit("error: model list endpoint returned invalid JSON")
+if not models:
+    sys.exit("error: provider returned no models")
+
+def ts(m):
+    # Anthropic-style ISO created_at, or OpenAI-style epoch 'created'
+    v = m.get("created_at") or m.get("created") or 0
+    if isinstance(v, str):
+        try:
+            return datetime.fromisoformat(v.replace("Z", "+00:00")).timestamp()
+        except ValueError:
+            return 0
+    return float(v)
+
+FAST_MARKERS = {"flash", "air", "turbo", "mini", "lite", "haiku", "light"}
+def is_fast(m):
+    parts = m["id"].lower().replace(".", "-").split("-")
+    return bool(FAST_MARKERS & set(parts))
+
+# tie-break equal timestamps by id so e.g. glm-5.3 beats glm-5.2
+key = lambda m: (ts(m), m["id"])
+full = sorted((m for m in models if not is_fast(m)), key=key)
+fast = sorted((m for m in models if is_fast(m)), key=key)
+primary = (full or fast)[-1]["id"]
+light = fast[-1]["id"] if fast else primary
+
+changes = []
+for var, model in (("ANTHROPIC_DEFAULT_SONNET_MODEL", primary),
+                   ("ANTHROPIC_DEFAULT_OPUS_MODEL", primary),
+                   ("ANTHROPIC_DEFAULT_HAIKU_MODEL", light)):
+    old = env.get(var, "(provider default)")
+    mark = "" if old == model else "  <- changed"
+    changes.append(old != model)
+    print(f"  {var.split('_')[2].lower():<7} {old:>20} -> {model}{mark}")
+    env[var] = model
+
+if not any(changes):
+    print("Already on the newest models; nothing to do.")
+elif dry:
+    print("Dry run — settings.json not modified.")
+else:
+    with open(path, "w") as f:
+        json.dump(cfg, f, indent=2)
+        f.write("\n")
+    print("Updated. Verify with a smoke test, e.g.:")
+    print('  <worker>/run -p "Reply OK" --model sonnet')
+PY
+  chmod 600 "$dir/settings.json"
+}
+
 cmd_list() {
   [ -d "$WORKERS_ROOT" ] || { echo "no workers"; return; }
   local d name url
@@ -237,7 +323,8 @@ case "${1:-}" in
   create)   shift; cmd_create "$@" ;;
   set-key)  shift; cmd_set_key "$@" ;;
   finalize) shift; cmd_finalize "$@" ;;
+  refresh-models) shift; cmd_refresh_models "$@" ;;
   list)     shift; cmd_list "$@" ;;
   remove)   shift; cmd_remove "$@" ;;
-  *) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+  *) sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

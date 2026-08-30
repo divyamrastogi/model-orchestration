@@ -1,12 +1,12 @@
 {
-  "_comment": "Provider presets. Endpoints/models verified 2026-07; if a preset fails, check the provider's docs — names drift. Flags passed to 'create' override preset values.",
+  "_comment": "Provider presets. Endpoints/models verified 2026-08; if a preset fails, check the provider's docs — names drift. Flags passed to 'create' override preset values. 'setup-worker.sh refresh-models <name>' re-syncs an existing worker to the provider's newest models.",
   "providers": {
     "zai": {
       "label": "z.ai GLM (Coding Plan)",
       "base_url": "https://api.z.ai/api/anthropic",
-      "sonnet": "glm-5.2",
-      "opus": "glm-5.2",
-      "haiku": "glm-4.7",
+      "sonnet": "glm-5.3",
+      "opus": "glm-5.3",
+      "haiku": "glm-5.3-flash",
       "key_url": "https://z.ai/manage-apikey/apikey-list",
       "notes": "Flat-rate coding plan; key format is id.secret — copy both halves"
     },
