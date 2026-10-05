@@ -72,8 +72,12 @@ price tag.*
 | `scripts/setup-worker.sh` | Generic worker manager: `create` / `set-key` / `finalize` / `refresh-models` / `list` / `remove` |
 | `commands/setup-worker.md` | `/model-orchestration:setup-worker` — guided setup |
 | `commands/delegate.md` | `/model-orchestration:delegate` — explicit dispatch + audit loop |
-| `hooks/session-start.sh` | Makes delegation the default: injects rules + worker inventory each session; opt out via env or "don't delegate" in chat |
+| `commands/savings.md` | `/model-orchestration:savings` — full token-savings report |
+| `hooks/session-start.sh` | Makes delegation the default: injects rules + worker inventory each session, plus the all-time savings line; opt out via env or "don't delegate" in chat |
+| `hooks/post-dispatch.sh` | PostToolUse hook: one-line savings notice after each worker dispatch |
 | `agents/worker-dispatch.md` | Bridge agent so Workflow scripts and the Agent tool can fan tasks out to workers (`agentType: 'model-orchestration:worker-dispatch'`) |
+| `scripts/usage.py` | Token-savings accounting: parses manager + worker transcripts, keeps the usage ledger, prints the notices and the report |
+| `tests/test_usage.py` | Unit tests for the savings accounting (`python3 -m unittest discover -s tests`) |
 | `skills/.../templates/delegation-rules.md` | Drop-in CLAUDE.md section to make delegation a standing behavior |
 
 ## Local models
@@ -86,6 +90,36 @@ proxies plug in the same way via `--base-url`. See the skill's local-models
 section for verified caveats (MLX variants, older-Ollama `count_tokens` hangs)
 and realistic expectations — local workers suit privacy/offline and simple
 bulk tasks rather than primary implementation.
+
+## Seeing your savings
+
+The plugin tracks how much work your workers took off Claude in **fresh
+tokens**: `input_tokens` + `cache_creation_input_tokens` + `output_tokens`
+per assistant message, deduplicated by message id. Cache *reads* are
+deliberately excluded — they re-send text the provider already held in
+context at a steep discount, so counting them would drown the signal (a big
+cached prompt is ~90% cache reads on either side). Savings % is worker fresh
+tokens over all fresh tokens in the sessions that dispatched workers.
+
+It surfaces in three places:
+
+- after every worker dispatch, a one-line notice like
+  `model-orchestration: workers handled 22% of this session's tokens (glm 35k vs Claude 123k)`
+- at session start, an all-time line like
+  `model-orchestration: workers have handled 1.2M tokens (31% of the total across 8 sessions)`
+- on demand: `/model-orchestration:savings` prints a full per-worker,
+  per-model report
+
+The numbers come from a small ledger at `~/.claude-workers/.usage/ledger.json`
+built from the JSONL transcripts Claude Code already writes (your manager
+session and subagents on one side, each worker's own project transcripts on
+the other). To silence the savings lines, set `MODEL_ORCHESTRATION_SAVINGS=off`
+(settings.json "env", same value style as `MODEL_ORCHESTRATION_DELEGATION`).
+
+Known limits: a new worker transcript is credited to whichever session's
+dispatch hook sees it first, so two sessions dispatching at the same time can
+swap credit. A dispatch run in the background reports at launch, before the
+worker finishes; its tokens land on the next notice or in `/savings`.
 
 ## Requirements
 

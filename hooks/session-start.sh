@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # SessionStart hook: makes manager/worker delegation the default behavior by
-# injecting the orchestration rules + configured-worker inventory as context.
-# With no workers configured it still defaults to cheaper Claude subagents.
-# Opt out with MODEL_ORCHESTRATION_DELEGATION=off (env, or the "env" block of
-# a user/project settings.json).
+# injecting the orchestration rules + configured-worker inventory as context,
+# and shows the user a one-line all-time token-savings summary when workers
+# have taken work off Claude. Output is JSON: the model gets the rules via
+# hookSpecificOutput.additionalContext, the user sees the savings line as
+# systemMessage. Opt out with MODEL_ORCHESTRATION_DELEGATION=off (delegation
+# defaults) or MODEL_ORCHESTRATION_SAVINGS=off (the savings line only).
 set -uo pipefail
 
 case "$(printf '%s' "${MODEL_ORCHESTRATION_DELEGATION:-on}" | tr '[:upper:]' '[:lower:]')" in
@@ -48,7 +50,16 @@ only. If the user wants flat-rate workers (GLM, Kimi, DeepSeek, ...), suggest
 /model-orchestration:setup-worker."
 fi
 
-cat <<EOF
+# All-time token-savings line for the user (empty when nothing is recorded or
+# MODEL_ORCHESTRATION_SAVINGS is off). Never fails the hook.
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+savings_line="$(python3 "$SCRIPT_DIR/../scripts/usage.py" session-start-line 2>/dev/null)" \
+  || savings_line=""
+
+# Heredoc lives in a function: bash 3.2 (macOS /bin/bash) misparses a heredoc
+# containing apostrophes when it is nested directly inside $( ).
+emit_context() {
+  cat <<EOF
 <model-orchestration-defaults>
 Delegation is ON by default. You (the smartest model) are the MANAGER: you
 plan, judge, and review. For EVERY task the user assigns, first break it into
@@ -82,3 +93,26 @@ stop delegating for the rest of the session. To disable these defaults
 permanently, set MODEL_ORCHESTRATION_DELEGATION=off (settings.json "env").
 </model-orchestration-defaults>
 EOF
+}
+context="$(emit_context)"
+
+# Emit the hook output as JSON (encoded with json.dumps, never hand-built):
+# systemMessage shows the savings line to the user when there is one;
+# additionalContext keeps feeding the rules to the model.
+if ! SAVINGS_LINE="$savings_line" CONTEXT="$context" python3 2>/dev/null <<'PY'
+import json, os
+out = {}
+line = os.environ.get("SAVINGS_LINE", "")
+if line:
+    out["systemMessage"] = line
+out["hookSpecificOutput"] = {
+    "hookEventName": "SessionStart",
+    "additionalContext": os.environ.get("CONTEXT", ""),
+}
+print(json.dumps(out))
+PY
+then
+  # Plain SessionStart stdout is also added as context: keep the rules flowing.
+  printf '%s\n' "$context"
+fi
+exit 0

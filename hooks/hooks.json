@@ -1,5 +1,5 @@
 {
-  "description": "model-orchestration: inject delegation defaults and worker inventory at session start",
+  "description": "model-orchestration: inject delegation defaults and worker inventory at session start; report worker token savings after dispatches",
   "hooks": {
     "SessionStart": [
       {
@@ -8,6 +8,17 @@
           {
             "type": "command",
             "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/session-start.sh\""
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash|Agent",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/post-dispatch.sh\""
           }
         ]
       }
