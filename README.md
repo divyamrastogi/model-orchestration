@@ -58,7 +58,7 @@ price tag.*
 | `scripts/setup-worker.sh` | Generic worker manager: `create` / `set-key` / `finalize` / `refresh-models` / `list` / `remove` |
 | `commands/setup-worker.md` | `/model-orchestration:setup-worker` — guided setup |
 | `commands/delegate.md` | `/model-orchestration:delegate` — explicit dispatch + audit loop |
-| `hooks/session-start.sh` | Makes delegation the default: injects rules + worker inventory each session |
+| `hooks/session-start.sh` | Makes delegation the default: injects rules + worker inventory each session; auto-refreshes each worker's models daily, skipping local (localhost) workers (opt out: `touch <worker-dir>/.no-auto-refresh`) |
 | `agents/worker-dispatch.md` | Bridge agent so Workflow scripts and the Agent tool can fan tasks out to workers (`agentType: 'model-orchestration:worker-dispatch'`) |
 | `skills/.../templates/delegation-rules.md` | Drop-in CLAUDE.md section to make delegation a standing behavior |
 

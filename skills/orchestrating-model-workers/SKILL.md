@@ -42,13 +42,35 @@ one, offer them the preset list as a choice instead of asking for URLs:
 ```
 
 Providers ship new models but expose no "latest" alias, so mappings go stale.
-To re-sync an existing worker to the provider's newest models (newest
-full-size model → sonnet/opus, newest fast-tier model → haiku):
+`refresh-models` re-syncs a worker to the provider's newest **usable** models:
+newest full-size model → sonnet/opus, newest fast-tier model → haiku. A model
+being listed does not mean the plan can use it (z.ai lists plan-gated models
+like glm-5.3-flashx), so every candidate is probed with a 1-token request and
+skipped on rejection — the pick falls back to the next-newest model that
+actually answers.
 
 ```bash
 "${CLAUDE_PLUGIN_ROOT}/scripts/setup-worker.sh" refresh-models glm --dry-run  # preview
 "${CLAUDE_PLUGIN_ROOT}/scripts/setup-worker.sh" refresh-models glm           # apply
 ```
+
+This also runs **automatically**: the plugin's SessionStart hook refreshes
+each configured worker in the background at most once per 24h, so new models
+are adopted shortly after the provider releases them — except local workers
+(localhost base URLs), whose models are hand-picked and never auto-refreshed.
+Opt any worker out with `touch <worker-dir>/.no-auto-refresh`; the last run's
+output is in `<worker-dir>/model-refresh.log`.
+
+Discovery and safety rules: some providers serve the model list only on their
+OpenAI-style root (Moonshot 404s `<base>/v1/models`), so the working URL is
+retried at the provider root and remembered in settings.json. Refresh never
+downgrades — a tier only moves to a strictly newer model, or when its current
+model is no longer listed (a failed probe alone never triggers a swap, since
+rate limits also return 429); a provider that lists no release dates
+(DeepSeek) leaves mappings untouched. Every run also probes the newest models
+and caches usable ids in `<worker-dir>/models.json` (surfaced in the session
+inventory) — any cached id can be dispatched ad hoc with
+`run -p "<task>" --model <id>`.
 
 Then **the user adds their API key** — never accept a key as a command-line
 argument, and if the user pastes one in chat, warn them to rotate it later:

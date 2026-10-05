@@ -196,6 +196,13 @@ with open(path, "w") as f:
     json.dump(state, f, indent=2)
 PY
 
+  # Re-sync tier mappings to the provider's newest usable models before the
+  # smoke test so it exercises current models. Best-effort: a provider with
+  # no model list must not block finalization — warn and keep presets.
+  if ! (cmd_refresh_models "$name") 2>&1; then
+    echo "warning: model refresh failed; keeping preset tier mappings in $dir/settings.json" >&2
+  fi
+
   echo "Running smoke test (headless round-trip through the provider)..."
   local out
   out="$("$dir/run" -p "Reply with exactly this string and nothing else: WORKER_ONLINE" --model sonnet 2>&1)" || true
@@ -222,28 +229,75 @@ cmd_refresh_models() {
   #   sonnet + opus -> newest full-size model
   #   haiku         -> newest fast-tier model (flash/air/turbo/mini/lite),
   #                    falling back to the full-size model if none exists
+  # A listed model is not necessarily usable — z.ai lists plan-gated models
+  # (e.g. glm-5.3-flashx returns 1311 on the coding plan) — so each candidate
+  # is probed with a 1-token request and skipped if the provider rejects it.
+  # Tiers are never downgraded: a mapping only moves to a strictly newer model
+  # (by the list's timestamps) or when its current model is no longer listed,
+  # and a list with no timestamps at all leaves every mapping untouched. The
+  # probed usable ids are cached in <worker-dir>/models.json.
   require_worker "${1:-}"
   local name="$1" dir dry="0"
   [ "${2:-}" = "--dry-run" ] && dry="1"
   dir="$(worker_dir "$name")"
-  local base token body
+  local base token
   base="$(json_get "$dir/settings.json" env.ANTHROPIC_BASE_URL)"
   token="$(json_get "$dir/settings.json" env.ANTHROPIC_AUTH_TOKEN)"
   [ "$token" != "$PLACEHOLDER" ] || die "API key not set yet — see 'create' output for how to add it"
   base="${base%/}"
-  # headers go through a curl config on stdin so the key never hits argv
-  body="$(curl -sSf -m 30 -K - "$base/v1/models" <<EOF
+
+  # Some providers serve the model list only on their OpenAI-style root
+  # (Moonshot: <base>/v1/models is 404, but https://api.moonshot.ai/v1/models
+  # answers), so try in order: a modelsUrl saved by an earlier refresh, then
+  # <base>/v1/models, then — for /anthropic base URLs — the provider root's
+  # /v1/models and /models. First candidate answering HTTP 200 with a JSON
+  # object containing a "data" list wins.
+  local saved_url="" root="$base"
+  saved_url="$(json_get "$dir/settings.json" modelsUrl 2>/dev/null || true)"
+  case "$base" in
+    */api/anthropic) root="${base%/api/anthropic}" ;;
+    */anthropic)     root="${base%/anthropic}" ;;
+  esac
+  local candidates=("$base/v1/models") u body="" url="" out code
+  [ -n "$saved_url" ] && candidates=("$saved_url" "${candidates[@]}")
+  [ "$root" != "$base" ] && candidates+=("$root/v1/models" "$root/models")
+  for u in "${candidates[@]}"; do
+    # headers go through a curl config on stdin so the key never hits argv
+    out="$(curl -sS -m 30 -K - "$u" -w $'\n%{http_code}' <<EOF
 header = "x-api-key: $token"
 header = "Authorization: Bearer $token"
 header = "anthropic-version: 2023-06-01"
 EOF
-)" || die "could not list models from $base/v1/models — the provider may not expose a model list; set models manually in $dir/settings.json"
+    )" || continue
+    code="${out##*$'\n'}"
+    body="${out%$'\n'*}"
+    [ "$code" = "200" ] || continue
+    printf '%s' "$body" | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if isinstance(d,dict) and isinstance(d.get("data"),list) else 1)' 2>/dev/null || continue
+    url="$u"
+    break
+  done
+  [ -n "$url" ] || die "could not list models from $base/v1/models — the provider may not expose a model list; set models manually in $dir/settings.json"
 
-  MODELS_JSON="$body" python3 - "$dir/settings.json" "$dry" <<'PY'
-import json, os, sys
-from datetime import datetime
+  # Remember the working endpoint at the top level of settings.json — NOT
+  # under "env", whose every key the run wrapper exports as a real env var.
+  if [ "$dry" != "1" ] && [ "$url" != "$saved_url" ]; then
+    python3 - "$dir/settings.json" "$url" <<'PY'
+import json, sys
+path, url = sys.argv[1:3]
+cfg = json.load(open(path))
+cfg["modelsUrl"] = url
+with open(path, "w") as f:
+    json.dump(cfg, f, indent=2)
+    f.write("\n")
+PY
+  fi
 
-path, dry = sys.argv[1], sys.argv[2] == "1"
+  MODELS_JSON="$body" WORKER_TOKEN="$token" python3 - "$dir/settings.json" "$dry" "$base" "$url" <<'PY'
+import json, os, subprocess, sys
+from datetime import datetime, timezone
+
+path, dry, base, models_url = sys.argv[1], sys.argv[2] == "1", sys.argv[3], sys.argv[4]
+token = os.environ["WORKER_TOKEN"]
 cfg = json.load(open(path))
 env = cfg["env"]
 try:
@@ -263,38 +317,104 @@ def ts(m):
             return 0
     return float(v)
 
-FAST_MARKERS = {"flash", "air", "turbo", "mini", "lite", "haiku", "light"}
+FAST_MARKERS = ("flash", "air", "turbo", "mini", "lite", "haiku", "light")
 def is_fast(m):
+    # prefix match so variants like "flashx" still count as fast-tier
     parts = m["id"].lower().replace(".", "-").split("-")
-    return bool(FAST_MARKERS & set(parts))
+    return any(p.startswith(mk) for p in parts for mk in FAST_MARKERS)
 
-# tie-break equal timestamps by id so e.g. glm-5.3 beats glm-5.2
-key = lambda m: (ts(m), m["id"])
-full = sorted((m for m in models if not is_fast(m)), key=key)
-fast = sorted((m for m in models if is_fast(m)), key=key)
-primary = (full or fast)[-1]["id"]
-light = fast[-1]["id"] if fast else primary
+_probe_cache = {}
+def usable(model_id):
+    if model_id in _probe_cache:
+        return _probe_cache[model_id]
+    # 1-token probe; curl headers via stdin config so the key never hits argv
+    probe = json.dumps({"model": model_id, "max_tokens": 1,
+                        "messages": [{"role": "user", "content": "hi"}]})
+    hdrs = (f'header = "x-api-key: {token}"\n'
+            f'header = "Authorization: Bearer {token}"\n'
+            'header = "anthropic-version: 2023-06-01"\n'
+            'header = "content-type: application/json"\n')
+    r = subprocess.run(
+        ["curl", "-s", "-m", "60", "-o", "/dev/null", "-w", "%{http_code}",
+         "-K", "-", "-X", "POST", "-d", probe, f"{base}/v1/messages"],
+        input=hdrs, capture_output=True, text=True)
+    code = r.stdout.strip()
+    if code != "200":
+        print(f"  skipping {model_id}: provider rejected test request (HTTP {code or '?'})")
+    _probe_cache[model_id] = code == "200"
+    return _probe_cache[model_id]
 
-changes = []
-for var, model in (("ANTHROPIC_DEFAULT_SONNET_MODEL", primary),
-                   ("ANTHROPIC_DEFAULT_OPUS_MODEL", primary),
-                   ("ANTHROPIC_DEFAULT_HAIKU_MODEL", light)):
-    old = env.get(var, "(provider default)")
-    mark = "" if old == model else "  <- changed"
-    changes.append(old != model)
-    print(f"  {var.split('_')[2].lower():<7} {old:>20} -> {model}{mark}")
-    env[var] = model
+def pick(candidates):
+    return next((m["id"] for m in candidates if usable(m["id"])), None)
 
-if not any(changes):
-    print("Already on the newest models; nothing to do.")
-elif dry:
-    print("Dry run — settings.json not modified.")
-else:
-    with open(path, "w") as f:
-        json.dump(cfg, f, indent=2)
+# newest first; tie-break equal timestamps by id so e.g. glm-5.3 beats glm-5.2.
+# Models without a timestamp cannot be ranked — they keep the provider's list
+# order after the dated ones.
+dated = sorted((m for m in models if ts(m) > 0),
+               key=lambda m: (ts(m), m["id"]), reverse=True)
+undated = [m for m in models if ts(m) == 0]
+ordered = dated + undated
+
+# Probe the newest 12 and cache the results in <worker-dir>/models.json so
+# the session inventory can advertise ids usable via --model <any-id>.
+usable_ids, rejected_ids = [], []
+for m in ordered[:12]:
+    (usable_ids if usable(m["id"]) else rejected_ids).append(m["id"])
+if not dry:
+    cache_path = os.path.join(os.path.dirname(path), "models.json")
+    with open(cache_path, "w") as f:
+        json.dump({"checked_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+                   "models_url": models_url,
+                   "usable": usable_ids,
+                   "rejected": rejected_ids}, f, indent=2)
         f.write("\n")
-    print("Updated. Verify with a smoke test, e.g.:")
-    print('  <worker>/run -p "Reply OK" --model sonnet')
+    os.chmod(cache_path, 0o600)
+
+by_id = {m["id"]: m for m in models}
+def should_replace(old_id, new_id):
+    # never downgrade: a tier only moves to a strictly newer model, or when
+    # its current model is no longer listed (retired). A listed model that
+    # fails the probe is kept — rate limits also return 429, and this runs
+    # unattended, so a transient failure must not swap in an older model.
+    if old_id not in by_id:
+        return True
+    return ts(by_id[new_id]) > ts(by_id[old_id])
+
+if not dated:
+    print("provider gives no release dates; tier mappings left unchanged")
+else:
+    full = [m for m in ordered if not is_fast(m)]
+    fast = [m for m in ordered if is_fast(m)]
+    primary = pick(full) or pick(fast)
+    if not primary:
+        sys.exit("error: no listed model accepted a test request — check the API key and plan")
+    light = (pick(fast) if fast else None) or primary
+
+    changes = []
+    for var, model in (("ANTHROPIC_DEFAULT_SONNET_MODEL", primary),
+                       ("ANTHROPIC_DEFAULT_OPUS_MODEL", primary),
+                       ("ANTHROPIC_DEFAULT_HAIKU_MODEL", light)):
+        old = env.get(var)
+        tier = var.split("_")[2].lower()
+        if old == model:
+            print(f"  {tier:<7} {old:>20} -> {model}")
+        elif old is not None and not should_replace(old, model):
+            print(f"  {tier:<7} {old:>20} -> {old}  (kept; {model} is not newer)")
+        else:
+            print(f"  {tier:<7} {old or '(provider default)':>20} -> {model}  <- changed")
+            env[var] = model
+            changes.append(var)
+
+    if not changes:
+        print("Already on the newest models; nothing to do.")
+    elif dry:
+        print("Dry run — settings.json not modified.")
+    else:
+        with open(path, "w") as f:
+            json.dump(cfg, f, indent=2)
+            f.write("\n")
+        print("Updated. Verify with a smoke test, e.g.:")
+        print('  <worker>/run -p "Reply OK" --model sonnet')
 PY
   chmod 600 "$dir/settings.json"
 }

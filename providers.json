@@ -1,5 +1,5 @@
 {
-  "_comment": "Provider presets. Endpoints/models verified 2026-08; if a preset fails, check the provider's docs — names drift. Flags passed to 'create' override preset values. 'setup-worker.sh refresh-models <name>' re-syncs an existing worker to the provider's newest models.",
+  "_comment": "Provider presets. Endpoints/models verified 2026-08; if a preset fails, check the provider's docs — names drift. Tier models in presets are only first-run fallbacks — finalize refreshes them to the provider's newest usable models. Flags passed to 'create' override preset values. 'setup-worker.sh refresh-models <name>' re-syncs an existing worker to the provider's newest models.",
   "providers": {
     "zai": {
       "label": "z.ai GLM (Coding Plan)",
@@ -32,7 +32,7 @@
       "label": "Ollama (local)",
       "base_url": "http://localhost:11434",
       "key_url": "",
-      "notes": "Key is the literal string 'ollama' (required but ignored). No default tier mappings — map --sonnet/--opus/--haiku to models from `ollama list` (instruct + tool-calling capable, GGUF variants). Requires an Ollama version with full Anthropic compatibility; see the skill's local-models section for verified caveats."
+      "notes": "Key is the literal string 'ollama' (required but ignored). No default tier mappings — map --sonnet/--opus/--haiku to models from `ollama list` (instruct + tool-calling capable, GGUF variants). Excluded from auto-refresh: localhost workers keep their hand-picked models. Requires an Ollama version with full Anthropic compatibility; see the skill's local-models section for verified caveats."
     },
     "deepseek": {
       "label": "DeepSeek",
