@@ -33,11 +33,25 @@ tells you where to get it and which file to put it in (keys are never passed
 on the command line or requested in chat). A live smoke test confirms each
 worker before it's used.
 
-**That's it — delegation is now the default.** A SessionStart hook injects the
-orchestration rules and your worker inventory into every session, so Claude
-automatically routes well-specced implementation and token-hungry work to your
-workers and keeps judgment work on your premium model. (With no workers
-configured, the hook stays out of the way.)
+**That's it — delegation is now the default.** A SessionStart hook injects
+orchestration rules into every session: for every task, Claude breaks the work
+into subtasks and routes them to external workers, Sonnet subagents (tasks
+needing in-session tools), or Haiku subagents (mechanical work), keeping
+planning and review on your premium model. With no workers configured, the
+defaults route to Claude subagents only. The hook exits silently when
+MODEL_ORCHESTRATION_DELEGATION is off (0/false/no/disabled, any case), honors
+a conversational "don't delegate" for the rest of the session, and has Claude
+load the orchestrating-model-workers skill before its first dispatch.
+
+### Turning delegation off
+
+```json
+{"env": {"MODEL_ORCHESTRATION_DELEGATION": "off"}}
+```
+
+Set it in `~/.claude/settings.json` (everywhere) or a project's
+`.claude/settings.json` (that project only); takes effect next session.
+Saying "don't delegate" in chat opts out for the current session only.
 
 You can also delegate explicitly:
 
@@ -58,7 +72,7 @@ price tag.*
 | `scripts/setup-worker.sh` | Generic worker manager: `create` / `set-key` / `finalize` / `refresh-models` / `list` / `remove` |
 | `commands/setup-worker.md` | `/model-orchestration:setup-worker` — guided setup |
 | `commands/delegate.md` | `/model-orchestration:delegate` — explicit dispatch + audit loop |
-| `hooks/session-start.sh` | Makes delegation the default: injects rules + worker inventory each session |
+| `hooks/session-start.sh` | Makes delegation the default: injects rules + worker inventory each session; opt out via env or "don't delegate" in chat |
 | `agents/worker-dispatch.md` | Bridge agent so Workflow scripts and the Agent tool can fan tasks out to workers (`agentType: 'model-orchestration:worker-dispatch'`) |
 | `skills/.../templates/delegation-rules.md` | Drop-in CLAUDE.md section to make delegation a standing behavior |
 

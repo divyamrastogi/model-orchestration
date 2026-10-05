@@ -1,8 +1,14 @@
 #!/usr/bin/env bash
 # SessionStart hook: makes manager/worker delegation the default behavior by
 # injecting the orchestration rules + configured-worker inventory as context.
-# Silent (single nudge line) when no workers are configured, to avoid noise.
+# With no workers configured it still defaults to cheaper Claude subagents.
+# Opt out with MODEL_ORCHESTRATION_DELEGATION=off (env, or the "env" block of
+# a user/project settings.json).
 set -uo pipefail
+
+case "$(printf '%s' "${MODEL_ORCHESTRATION_DELEGATION:-on}" | tr '[:upper:]' '[:lower:]')" in
+  off|0|false|no|disabled) exit 0 ;;
+esac
 
 WORKERS_ROOT="${CLAUDE_WORKERS_ROOT:-$HOME/.claude-workers}"
 
@@ -30,30 +36,49 @@ PY
   done
 fi
 
-if [ -z "$inventory" ]; then
-  echo "model-orchestration plugin: no model workers configured yet. If the user wants cheap-model delegation, suggest /model-orchestration:setup-worker."
-  exit 0
+if [ -n "$inventory" ]; then
+  workers_block="Configured workers (headless Claude Code on other providers, flat-rate;
+prefer these for anything they can do):
+${inventory}Dispatch via Bash; append --permission-mode acceptEdits for tasks that edit
+files. Inside Workflows or the Agent tool, use the
+model-orchestration:worker-dispatch agent to reach a worker."
+else
+  workers_block="No external model workers are configured, so route to Claude subagents
+only. If the user wants flat-rate workers (GLM, Kimi, DeepSeek, ...), suggest
+/model-orchestration:setup-worker."
 fi
 
 cat <<EOF
 <model-orchestration-defaults>
-Delegation is ON by default in this environment. You (the smartest model) act
-as MANAGER: do the planning, judgment, and review yourself, and DELEGATE these
-to a worker below via Bash instead of doing them in your own context:
-- implementation tasks that have a clear, complete spec
-- token-hungry work: reading large documents, log digging, research sweeps,
-  bulk/mechanical edits
+Delegation is ON by default. You (the smartest model) are the MANAGER: you
+plan, judge, and review. For EVERY task the user assigns, first break it into
+subtasks and route each one to the cheapest capable executor before doing any
+of it yourself:
+- external worker (below): well-specced implementation, tests, refactors, and
+  token-hungry work (reading large docs, log digging, research sweeps,
+  bulk/mechanical edits)
+- Agent tool with model "sonnet": well-specced work that needs in-session
+  tools a headless worker can't reach (MCP servers, browser, session
+  hooks), or when no worker fits
+- Agent tool with model "haiku": mechanical edits, searches, formatting
+- yourself: planning, architecture, judgment, taste, review, and anything
+  ambiguous with no spec yet
+Independent subtasks run in parallel.
 
-Configured workers (headless Claude Code instances on other providers):
-${inventory}
-Dispatch: append --permission-mode acceptEdits for tasks that edit files.
-Give a self-contained spec (paths, acceptance criteria) and require a short
-summary with pointers, never raw dumps. Revision gate: audit every result
-against the criteria before using it; on a miss, re-dispatch the SAME worker
-with specific fixes; escalate (do it yourself) only after a second miss.
-Judge the output, not the price tag.
-Skip delegation when: the task needs your judgment/taste, it is small enough
-that dispatch overhead exceeds the savings, or the user asks you to do it
-directly. The orchestrating-model-workers skill has details and traps.
+${workers_block}
+
+Every delegated subtask gets a self-contained spec (paths, acceptance
+criteria) and must return a short summary with pointers, never a raw dump.
+Revision gate: audit each result against its criteria before using it; on a
+miss, send the SAME executor back with specific fixes; escalate (do it
+yourself) only after a second miss. Judge the output, not the price tag.
+Before your first dispatch this session, load the orchestrating-model-workers
+skill for dispatch details and known traps.
+
+Do it yourself instead when: the whole task is a one-liner or quick answer
+where dispatch overhead beats the savings, or it is pure judgment/taste work.
+Opt-out: if the user says "don't delegate", "do it yourself", or similar,
+stop delegating for the rest of the session. To disable these defaults
+permanently, set MODEL_ORCHESTRATION_DELEGATION=off (settings.json "env").
 </model-orchestration-defaults>
 EOF

@@ -1,6 +1,6 @@
 ---
 name: orchestrating-model-workers
-description: Use when the user wants to delegate work to cheaper or alternate models inside Claude Code — e.g. z.ai GLM, Kimi, DeepSeek, MiniMax, OpenRouter/LiteLLM proxies, or any Anthropic-compatible API — or asks about multi-model orchestration, manager/worker setups, headless worker instances, routing token-hungry work to a flat-rate coding plan, running a second provider alongside their Anthropic subscription, or when a spawned claude -p worker fails with "401 Invalid bearer token" or "Not logged in - Please run /login".
+description: Use when the user wants to delegate work to cheaper or alternate models inside Claude Code — e.g. z.ai GLM, Kimi, DeepSeek, MiniMax, OpenRouter/LiteLLM proxies, or any Anthropic-compatible API — or asks about multi-model orchestration, manager/worker setups, headless worker instances, routing token-hungry work to a flat-rate coding plan, running a second provider alongside their Anthropic subscription, or when a spawned claude -p worker fails with "401 Invalid bearer token" or "Not logged in - Please run /login", or before dispatching any subtask while model-orchestration delegation defaults are active.
 ---
 
 # Orchestrating Model Workers
@@ -17,6 +17,15 @@ never touched.
 - Provider has no Anthropic-compatible endpoint (GUI apps like ZCode have no
   CLI; OpenAI-format-only APIs need a translating proxy such as LiteLLM first).
 - Single quick task — dispatch overhead beats the savings; just do it.
+
+## Delegation defaults and opt-out
+
+The session-start hook makes delegation the default: every task's subtasks
+route down a ladder — external worker first, then a Sonnet subagent for tasks
+needing in-session tools a headless worker can't reach, then a Haiku subagent
+for mechanical edits — while the manager keeps planning, judgment, and review.
+Opt out by setting MODEL_ORCHESTRATION_DELEGATION=off (settings.json "env"),
+or by saying "don't delegate" in chat (current session only).
 
 ## Setting up a worker
 
