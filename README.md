@@ -73,7 +73,7 @@ price tag.*
 | `commands/setup-worker.md` | `/model-orchestration:setup-worker` — guided setup |
 | `commands/delegate.md` | `/model-orchestration:delegate` — explicit dispatch + audit loop |
 | `commands/savings.md` | `/model-orchestration:savings` — full token-savings report |
-| `hooks/session-start.sh` | Makes delegation the default: injects rules + worker inventory each session, plus the all-time savings line; opt out via env or "don't delegate" in chat |
+| `hooks/session-start.sh` | Makes delegation the default: injects rules + worker inventory each session, plus the all-time savings line; auto-refreshes each worker's models daily, skipping local (localhost) workers (opt out: `touch <worker-dir>/.no-auto-refresh`); opt out of delegation via env or "don't delegate" in chat |
 | `hooks/post-dispatch.sh` | PostToolUse hook: one-line savings notice after each worker dispatch |
 | `agents/worker-dispatch.md` | Bridge agent so Workflow scripts and the Agent tool can fan tasks out to workers (`agentType: 'model-orchestration:worker-dispatch'`) |
 | `scripts/usage.py` | Token-savings accounting: parses manager + worker transcripts, keeps the usage ledger, prints the notices and the report |
