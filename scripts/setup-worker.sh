@@ -240,10 +240,10 @@ cmd_refresh_models() {
   local name="$1" dir dry="0"
   [ "${2:-}" = "--dry-run" ] && dry="1"
   dir="$(worker_dir "$name")"
-  local base token
+  local base auth_key
   base="$(json_get "$dir/settings.json" env.ANTHROPIC_BASE_URL)"
-  token="$(json_get "$dir/settings.json" env.ANTHROPIC_AUTH_TOKEN)"
-  [ "$token" != "$PLACEHOLDER" ] || die "API key not set yet — see 'create' output for how to add it"
+  auth_key="$(json_get "$dir/settings.json" env.ANTHROPIC_AUTH_TOKEN)"
+  [ "$auth_key" != "$PLACEHOLDER" ] || die "API key not set yet — see 'create' output for how to add it"
   base="${base%/}"
 
   # Some providers serve the model list only on their OpenAI-style root
@@ -264,8 +264,8 @@ cmd_refresh_models() {
   for u in "${candidates[@]}"; do
     # headers go through a curl config on stdin so the key never hits argv
     out="$(curl -sS -m 30 -K - "$u" -w $'\n%{http_code}' <<EOF
-header = "x-api-key: $token"
-header = "Authorization: Bearer $token"
+header = "x-api-key: $auth_key"
+header = "Authorization: Bearer $auth_key"
 header = "anthropic-version: 2023-06-01"
 EOF
     )" || continue
@@ -292,12 +292,12 @@ with open(path, "w") as f:
 PY
   fi
 
-  MODELS_JSON="$body" WORKER_TOKEN="$token" python3 - "$dir/settings.json" "$dry" "$base" "$url" <<'PY'
+  MODELS_JSON="$body" WORKER_AUTH_KEY="$auth_key" python3 - "$dir/settings.json" "$dry" "$base" "$url" <<'PY'
 import json, os, subprocess, sys
 from datetime import datetime, timezone
 
 path, dry, base, models_url = sys.argv[1], sys.argv[2] == "1", sys.argv[3], sys.argv[4]
-token = os.environ["WORKER_TOKEN"]
+auth_key = os.environ["WORKER_AUTH_KEY"]
 cfg = json.load(open(path))
 env = cfg["env"]
 try:
@@ -330,8 +330,8 @@ def usable(model_id):
     # 1-token probe; curl headers via stdin config so the key never hits argv
     probe = json.dumps({"model": model_id, "max_tokens": 1,
                         "messages": [{"role": "user", "content": "hi"}]})
-    hdrs = (f'header = "x-api-key: {token}"\n'
-            f'header = "Authorization: Bearer {token}"\n'
+    hdrs = (f'header = "x-api-key: {auth_key}"\n'
+            f'header = "Authorization: Bearer {auth_key}"\n'
             'header = "anthropic-version: 2023-06-01"\n'
             'header = "content-type: application/json"\n')
     r = subprocess.run(
