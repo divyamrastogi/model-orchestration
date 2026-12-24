@@ -1,11 +1,11 @@
 {
-  "_comment": "Provider presets. Endpoints/models verified 2026-08; if a preset fails, check the provider's docs — names drift. Tier models in presets are only first-run fallbacks — finalize refreshes them to the provider's newest usable models. Flags passed to 'create' override preset values. 'setup-worker.sh refresh-models <name>' re-syncs an existing worker to the provider's newest models.",
+  "_comment": "Provider presets. Endpoints/models verified 2026-12; if a preset fails, check the provider's docs — names drift. Tier models in presets are only first-run fallbacks — finalize refreshes them to the provider's newest usable models. Flags passed to 'create' override preset values. 'setup-worker.sh refresh-models <name>' re-syncs an existing worker to the provider's newest models.",
   "providers": {
     "zai": {
       "label": "z.ai GLM (Coding Plan)",
       "base_url": "https://api.z.ai/api/anthropic",
-      "sonnet": "glm-5.3",
-      "opus": "glm-5.3",
+      "sonnet": "glm-5.4",
+      "opus": "glm-5.4",
       "haiku": "glm-5.3-flash",
       "key_url": "https://z.ai/manage-apikey/apikey-list",
       "notes": "Flat-rate coding plan; key format is id.secret — copy both halves"
@@ -13,18 +13,18 @@
     "kimi": {
       "label": "Moonshot Kimi",
       "base_url": "https://api.moonshot.ai/anthropic",
-      "sonnet": "kimi-k2.5",
-      "opus": "kimi-k2.5",
-      "haiku": "kimi-k2.5",
+      "sonnet": "kimi-k3.1-pro",
+      "opus": "kimi-k3.1-pro",
+      "haiku": "kimi-k3.1-pro",
       "key_url": "https://platform.moonshot.ai/console/api-keys",
-      "notes": "1T-param MoE, strong long-context"
+      "notes": "Strong long-context"
     },
     "minimax": {
       "label": "MiniMax",
       "base_url": "https://api.minimax.io/anthropic",
-      "sonnet": "minimax-m2.7",
-      "opus": "minimax-m2.7",
-      "haiku": "minimax-m2.7",
+      "sonnet": "MiniMax-M4",
+      "opus": "MiniMax-M4",
+      "haiku": "MiniMax-M3.1-Flash",
       "key_url": "https://platform.minimax.io/user-center/basic-information/interface-key",
       "notes": ""
     },
@@ -37,11 +37,11 @@
     "deepseek": {
       "label": "DeepSeek",
       "base_url": "https://api.deepseek.com/anthropic",
-      "sonnet": "deepseek-chat",
-      "opus": "deepseek-reasoner",
-      "haiku": "deepseek-chat",
+      "sonnet": "deepseek-flash",
+      "opus": "deepseek-v4-pro",
+      "haiku": "deepseek-flash",
       "key_url": "https://platform.deepseek.com/api_keys",
-      "notes": "opus tier mapped to the reasoner model"
+      "notes": "opus tier mapped to the pro model. The model list has no release dates, so tiers are never auto-remapped: update them here and in the worker when DeepSeek renames models"
     }
   }
 }

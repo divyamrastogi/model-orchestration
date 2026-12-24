@@ -47,7 +47,7 @@ one, offer them the preset list as a choice instead of asking for URLs:
 # or fully manual, for any Anthropic-compatible endpoint:
 "${CLAUDE_PLUGIN_ROOT}/scripts/setup-worker.sh" create glm \
   --base-url https://api.z.ai/api/anthropic \
-  --sonnet glm-5.3 --opus glm-5.3 --haiku glm-5.3-flash
+  --sonnet glm-5.4 --opus glm-5.4 --haiku glm-5.3-flash
 ```
 
 Providers ship new models but expose no "latest" alias, so mappings go stale.
@@ -56,7 +56,9 @@ newest full-size model → sonnet/opus, newest fast-tier model → haiku. A mode
 being listed does not mean the plan can use it (z.ai lists plan-gated models
 like glm-5.3-flashx), so every candidate is probed with a 1-token request and
 skipped on rejection — the pick falls back to the next-newest model that
-actually answers.
+actually answers. Specialty builds (a listed id plus a suffix such as
+`-legal`, `-code` or `-highspeed`) never take over a tier; dispatch them with
+`--model` when you want one.
 
 ```bash
 "${CLAUDE_PLUGIN_ROOT}/scripts/setup-worker.sh" refresh-models glm --dry-run  # preview

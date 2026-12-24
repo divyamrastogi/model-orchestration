@@ -317,11 +317,23 @@ def ts(m):
             return 0
     return float(v)
 
-FAST_MARKERS = ("flash", "air", "turbo", "mini", "lite", "haiku", "light")
+# whole-token match: a prefix match would read "minimax" as "mini"
+FAST_MARKERS = {"flash", "flashx", "air", "turbo", "mini", "lite", "haiku", "light"}
 def is_fast(m):
-    # prefix match so variants like "flashx" still count as fast-tier
     parts = m["id"].lower().replace(".", "-").split("-")
-    return any(p.startswith(mk) for p in parts for mk in FAST_MARKERS)
+    return bool(FAST_MARKERS & set(parts))
+
+listed = {m["id"].lower() for m in models}
+def is_variant(m):
+    # "<listed id>-<suffix>" is a specialty build (-legal, -code, -highspeed)
+    # unless the suffix only names a size/speed tier or a date stamp. It stays
+    # usable through --model but never takes over a tier by itself.
+    parts = m["id"].lower().split("-")
+    return any(
+        "-".join(parts[:i]) in listed
+        and not all(t in FAST_MARKERS | {"pro", "max", "plus"} or t.isdigit()
+                    for t in parts[i:])
+        for i in range(1, len(parts)))
 
 _probe_cache = {}
 def usable(model_id):
@@ -383,8 +395,9 @@ def should_replace(old_id, new_id):
 if not dated:
     print("provider gives no release dates; tier mappings left unchanged")
 else:
-    full = [m for m in ordered if not is_fast(m)]
-    fast = [m for m in ordered if is_fast(m)]
+    tierable = [m for m in ordered if not is_variant(m)]
+    full = [m for m in tierable if not is_fast(m)]
+    fast = [m for m in tierable if is_fast(m)]
     primary = pick(full) or pick(fast)
     if not primary:
         sys.exit("error: no listed model accepted a test request — check the API key and plan")
